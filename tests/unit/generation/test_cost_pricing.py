@@ -6,16 +6,19 @@ the Sonnet-tier default rate, which overstates a cheap indexing run by ~40x.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from repowise.core.cost_estimator.pricing import lookup_cost
+from repowise.core.cost_estimator.pricing import _COST_TABLE_EXACT, lookup_cost
 from repowise.core.generation.cost_tracker import (
     _FALLBACK_PRICING,
+    _PRICING,
     _family_pricing,
     get_model_pricing,
     resolve_model_pricing,
 )
-from repowise.core.providers.llm.specs import PROVIDER_SPECS
+from repowise.core.providers.llm.specs import PROVIDER_SPECS, dashed_claude_id
 
 
 def test_nano_models_priced_at_nano_rate_not_fallback() -> None:
@@ -91,6 +94,59 @@ def test_family_prefix_covers_sonnet_and_haiku_variants() -> None:
 
 def test_haiku_5_5_is_priced_below_the_haiku_family_rate() -> None:
     assert get_model_pricing("claude-haiku-5-5") == {"input": 0.1, "output": 0.5}
+
+
+_CLAUDE_POINT_RELEASES = [
+    model for model in _COST_TABLE_EXACT if re.fullmatch(r"claude-[a-z]+-\d+-\d+", model)
+]
+
+
+@pytest.mark.parametrize("vendor", ["", "anthropic/", "openrouter/anthropic/"])
+@pytest.mark.parametrize("dashed", _CLAUDE_POINT_RELEASES)
+def test_dotted_claude_id_prices_as_its_dashed_row(dashed: str, vendor: str) -> None:
+    """Routers write ``claude-haiku-5.5`` where both tables write ``claude-haiku-5-5``."""
+    dotted = vendor + re.sub(r"-(\d+)$", r".\1", dashed)
+    assert dotted != vendor + dashed
+    assert resolve_model_pricing(dotted) == _PRICING[dashed]
+    assert lookup_cost(dotted) == _COST_TABLE_EXACT[dashed]
+    # A dated id has no exact row, so this pins the family fallback too.
+    dated = "-20261201"
+    assert resolve_model_pricing(dotted + dated) == resolve_model_pricing(dashed + dated)
+    assert lookup_cost(dotted + dated) == lookup_cost(dashed + dated)
+
+
+def test_routed_dotted_haiku_5_5_is_not_priced_at_the_haiku_family_rate() -> None:
+    assert resolve_model_pricing("anthropic/claude-haiku-5.5") == {"input": 0.1, "output": 0.5}
+    assert lookup_cost("anthropic/claude-haiku-5.5") == (0.0001, 0.0005)
+
+
+@pytest.mark.parametrize(
+    "model", ["claude-fable-5", "claude-fable-5-1", "claude-fable-5.1", "claude-fable-5-1-20260901"]
+)
+def test_fable_5_and_5_1_are_priced_above_fable_5_2(model: str) -> None:
+    assert resolve_model_pricing(model) == {"input": 10.0, "output": 50.0}
+    assert lookup_cost(model) == (0.01, 0.05)
+    assert resolve_model_pricing("claude-fable-5-2-20261201") == {"input": 8.0, "output": 40.0}
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gpt-6.1-sol",
+        "openai/gpt-6.1-sol",
+        "gemini-3.5-flash-lite",
+        "kimi-k2.6",
+        "claude_cli/claude-haiku-5.5",
+        "anthropic.claude-haiku-5-5",
+    ],
+)
+def test_a_dot_outside_a_claude_id_is_kept(model: str) -> None:
+    assert dashed_claude_id(model) == model
+
+
+def test_a_dotted_gpt_id_keeps_its_own_row() -> None:
+    assert resolve_model_pricing("openai/gpt-6.1-sol") == _PRICING["gpt-6.1-sol"]
+    assert lookup_cost("openai/gpt-6.1-sol") == _COST_TABLE_EXACT["gpt-6.1-sol"]
 
 
 def test_gpt5_variants_resolve_by_tier_qualifier() -> None:

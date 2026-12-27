@@ -29,6 +29,7 @@ server falls back to the first catalog provider that is usable without a key.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from repowise.core.agents.identity import get_identity
@@ -359,6 +360,19 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {spec.name: spec for spec in _SPECS}
 ZERO_COST_MODEL_PREFIXES: tuple[str, ...] = tuple(
     f"{spec.name}/" for spec in _SPECS if spec.zero_cost
 )
+
+_VERSION_DOT = re.compile(r"(?<=\d)\.(?=\d)")
+
+
+def dashed_claude_id(model: str) -> str:
+    """Spell a dotted Claude id the way the price tables do.
+
+    Routers name Claude point releases with a dot (``claude-haiku-5.5``) where
+    Anthropic's own ids use a dash. Only ids starting ``claude-`` change: in
+    others, such as ``gpt-6.1-sol``, the dot is part of the name.
+    """
+    return _VERSION_DOT.sub("-", model) if model.startswith("claude-") else model
+
 
 #: Every value :func:`provider_kind` returns. Fixed labels, safe for telemetry.
 PROVIDER_KINDS = frozenset({"none", "subscription_cli", "local", "api_key", "mock", "other"})

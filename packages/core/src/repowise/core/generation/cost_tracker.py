@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 
-from repowise.core.providers.llm.specs import ZERO_COST_MODEL_PREFIXES
+from repowise.core.providers.llm.specs import ZERO_COST_MODEL_PREFIXES, dashed_claude_id
 
 log = structlog.get_logger(__name__)
 
@@ -29,6 +29,8 @@ _PRICING: dict[str, dict[str, float]] = {
     # Opus used to be listed at $15/$75 here, which is the Opus 3 rate and
     # overstated every Opus session by 3x.
     "claude-fable-5-2": {"input": 8.0, "output": 40.0},
+    "claude-fable-5-1": {"input": 10.0, "output": 50.0},
+    "claude-fable-5": {"input": 10.0, "output": 50.0},
     "claude-opus-5-6": {"input": 4.0, "output": 20.0},
     "claude-opus-5-5": {"input": 4.0, "output": 20.0},
     "claude-opus-5": {"input": 5.0, "output": 25.0},
@@ -165,6 +167,7 @@ def billing_kind(model: str | None) -> str:
 #: by ~5x. Ordered longest/most-specific prefix first.
 _CLAUDE_FAMILY_PRICING: tuple[tuple[str, dict[str, float]], ...] = (
     ("claude-fable-5-2", {"input": 8.0, "output": 40.0}),
+    ("claude-fable-5", {"input": 10.0, "output": 50.0}),
     ("claude-opus-5-6", {"input": 4.0, "output": 20.0}),
     ("claude-opus-5-5", {"input": 4.0, "output": 20.0}),
     ("claude-opus", {"input": 5.0, "output": 25.0}),
@@ -199,12 +202,14 @@ def _family_pricing(model: str) -> dict[str, float] | None:
 def _routed_model_leaf(model: str) -> str:
     """Strip a router's vendor segment: ``google/gemini-3.5-flash-lite`` -> the id.
 
+    A dotted Claude id comes back dashed, as the tables spell it.
+
     OpenRouter and LiteLLM address every model as ``vendor/model``, which matched
     nothing below and billed those runs at the flat Sonnet fallback — around 12x
     over for a flash-lite default. ``is_local_model`` is checked first, so the
     passthrough prefixes it owns (``ollama/``, ``codex_cli/`` …) never reach here.
     """
-    return model.rsplit("/", 1)[-1]
+    return dashed_claude_id(model.rsplit("/", 1)[-1])
 
 
 def resolve_model_pricing(model: str) -> dict[str, float] | None:
@@ -228,7 +233,7 @@ def resolve_model_pricing(model: str) -> dict[str, float] | None:
     leaf = _routed_model_leaf(model)
     if leaf in _PRICING:
         return _PRICING[leaf]
-    return _family_pricing(model) or _family_pricing(leaf)
+    return _family_pricing(leaf) or _family_pricing(model)
 
 
 def _get_pricing(model: str) -> dict[str, float]:
